@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useStore } from "@/context/StoreContext";
+import { useAuth } from "@/context/AuthContext";
 import {
   User,
   Package,
@@ -14,18 +15,25 @@ import {
   ShieldCheck,
   CheckCircle2,
   Save,
+  Loader2,
+  Sparkles,
 } from "lucide-react";
+
 const isValidGSTIN = (gstin: string) => {
   if (!gstin.trim()) return true; // Optional field
-
   return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(
-    gstin.trim().toUpperCase(),
+    gstin.trim().toUpperCase()
   );
 };
-export default function AccountPage() {
-  const { pincode, deliveryCity, setPincode, openB2BModal, showToast } =
-    useStore();
 
+export default function AccountPage() {
+  const { pincode: storePincode, deliveryCity, setPincode, showToast } = useStore();
+  const { profile: authProfile, saveSalonProfile } = useAuth();
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [isLookingUpPin, setIsLookingUpPin] = useState(false);
+
+  // Form State initialized from authProfile or localStorage or fallback
   const [profile, setProfile] = useState({
     name: "Pooja Sharma",
     phone: "9579177826",
@@ -35,88 +43,209 @@ export default function AccountPage() {
     address: "EUREKA Building, Domkhel Road, Wagholi",
     city: "Pune",
     state: "Maharashtra",
-    pincode: pincode,
+    pincode: storePincode || "411038",
   });
 
-  const handleSave = (e: React.FormEvent<HTMLFormElement>) => {
+  // Sync profile when authProfile loads (e.g. from Google login)
+  useEffect(() => {
+    let localUser: any = null;
+    try {
+      const raw = localStorage.getItem("purecuts_user") || localStorage.getItem("purecuts_auth_profile");
+      if (raw) localUser = JSON.parse(raw);
+    } catch {}
+
+    const source = authProfile || localUser;
+    if (source) {
+      const details = source.salonDetails || {};
+      setProfile((prev) => ({
+        ...prev,
+        name: source.name || prev.name,
+        phone: source.phone || prev.phone,
+        email: source.email || prev.email,
+        salonName: details.salonName || source.salonName || prev.salonName,
+        gstin: details.gstin || source.gstin || prev.gstin,
+        address: details.address || source.address || prev.address,
+        city: details.city || source.city || prev.city || "Pune",
+        state: details.state || source.state || prev.state || "Maharashtra",
+        pincode: details.pincode || source.pincode || storePincode || prev.pincode || "411001",
+      }));
+    }
+  }, [authProfile, storePincode]);
+
+  // Handle Pincode Auto-lookup when user types 6 digits
+  const handlePincodeChange = async (newPin: string) => {
+    const cleanPin = newPin.replace(/\D/g, "").slice(0, 6);
+    setProfile((prev) => ({ ...prev, pincode: cleanPin }));
+
+    if (cleanPin.length === 6) {
+      setIsLookingUpPin(true);
+      try {
+        const res = await fetch(`/api/location/pincode?pin=${cleanPin}`);
+        const data = await res.json().catch(() => ({}));
+        if (data?.success && data?.data) {
+          const detectedCity = data.data.city || data.data.district || "Pune";
+          const detectedState = data.data.state || "Maharashtra";
+          setProfile((prev) => ({
+            ...prev,
+            city: detectedCity,
+            state: detectedState,
+          }));
+        }
+      } catch (err) {
+        console.warn("Pincode lookup error:", err);
+      } finally {
+        setIsLookingUpPin(false);
+      }
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    const phone = profile.phone.trim();
-    const email = profile.email.trim();
-    const pincodeValue = profile.pincode.trim();
-    const gstin = profile.gstin.trim().toUpperCase();
+    const name = (profile.name || "").trim();
+    const phone = (profile.phone || "").trim().replace(/\D/g, "");
+    const email = (profile.email || "").trim();
+    const pincodeValue = (profile.pincode || storePincode || "411001").trim().replace(/\D/g, "");
+    const gstin = (profile.gstin || "").trim().toUpperCase();
+    const address = (profile.address || "").trim();
+    const city = (profile.city || "Pune").trim();
+    const state = (profile.state || "Maharashtra").trim();
+    const salonName = (profile.salonName || "").trim();
 
-    if (!profile.name.trim()) {
-      showToast("Please enter your full name.");
+    if (!name) {
+      showToast?.("Please enter your full name.");
       return;
     }
 
-    if (!/^[0-9]{10}$/.test(phone)) {
-      showToast("Phone number must contain exactly 10 digits.");
+    if (phone && phone.length !== 10) {
+      showToast?.("Phone number must contain exactly 10 digits.");
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      showToast("Please enter a valid email address.");
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showToast?.("Please enter a valid email address.");
       return;
     }
 
-    if (!profile.salonName.trim()) {
-      showToast("Please enter your salon or business name.");
+    if (gstin && !isValidGSTIN(gstin)) {
+      showToast?.("Please enter a valid 15-character GSTIN.");
       return;
     }
 
-    if (!isValidGSTIN(gstin)) {
-      showToast("Please enter a valid 15-character GSTIN.");
+    if (!pincodeValue || pincodeValue.length !== 6) {
+      showToast?.("Delivery pincode must contain exactly 6 digits.");
       return;
     }
 
-    if (!/^[0-9]{6}$/.test(pincodeValue)) {
-      showToast("Delivery pincode must contain exactly 6 digits.");
+    if (!address) {
+      showToast?.("Please enter your street address.");
       return;
     }
 
-    if (!profile.address.trim()) {
-      showToast("Please enter your street address.");
-      return;
+    try {
+      setIsSaving(true);
+
+      const isPune = pincodeValue.startsWith("411") || pincodeValue.startsWith("412") || city.toLowerCase().includes("pune");
+
+      const profilePayload = {
+        name,
+        phone,
+        email,
+        salonDetails: {
+          salonName: salonName || name,
+          gstin,
+          address,
+          city,
+          state,
+          pincode: pincodeValue,
+          region: isPune ? ("pune" as const) : ("outside-pune" as const),
+          isVerified: true,
+        },
+      };
+
+      // 1. Save to AuthContext / Firestore
+      if (saveSalonProfile) {
+        await saveSalonProfile(profilePayload);
+      }
+
+      // 2. Save directly to localStorage for instant persistence
+      try {
+        const existing = localStorage.getItem("purecuts_user");
+        const parsed = existing ? JSON.parse(existing) : {};
+        const updated = {
+          ...parsed,
+          name,
+          phone,
+          email,
+          salonName,
+          gstin,
+          address,
+          city,
+          state,
+          pincode: pincodeValue,
+          region: isPune ? "pune" : "outside-pune",
+          salonDetails: profilePayload.salonDetails,
+        };
+        localStorage.setItem("purecuts_user", JSON.stringify(updated));
+        localStorage.setItem("purecuts_auth_profile", JSON.stringify(updated));
+        localStorage.setItem("purecuts_pincode", pincodeValue);
+      } catch {}
+
+      // 3. Update Store context
+      setPincode(pincodeValue, city);
+
+      // 4. Update local state
+      setProfile((prev) => ({
+        ...prev,
+        name,
+        phone,
+        email,
+        pincode: pincodeValue,
+        gstin,
+        address,
+        city,
+        state,
+        salonName,
+      }));
+
+      // Notify other components
+      window.dispatchEvent(new Event("purecuts-auth-change"));
+      window.dispatchEvent(new CustomEvent("purecuts-auth-changed"));
+
+      showToast?.("✓ Profile & billing address saved successfully!");
+    } catch (err: any) {
+      console.error("Save profile error:", err);
+      showToast?.(err?.message || "Failed to save profile. Please try again.");
+    } finally {
+      setIsSaving(false);
     }
-
-    setProfile({
-      ...profile,
-      phone,
-      email,
-      pincode: pincodeValue,
-      gstin,
-    });
-
-    setPincode(pincodeValue);
-    showToast("Profile & Salon details saved!");
   };
+
+  const displayName = profile.name || authProfile?.name || "Customer";
+  const avatarLetter = (displayName[0] || "P").toUpperCase();
 
   return (
     <main className="min-h-screen bg-slate-100/60 py-8 px-4 sm:px-6">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-2 text-xs text-slate-500">
-          <Link href="/" className="hover:text-amber-600 font-medium">
+          <Link href="/" className="hover:text-purple-700 font-medium transition">
             Home
           </Link>
           <span>/</span>
-          <span className="text-slate-800 font-bold">
-            Salon Account Profile
-          </span>
+          <span className="text-slate-800 font-bold">Salon Account Profile</span>
         </nav>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
           {/* Left Menu Sidebar (4 cols) */}
           <div className="md:col-span-4 bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-4">
             <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-14 h-14 rounded-2xl bg-[#9A37D8] text-white font-black text-xl flex items-center justify-center">
-                {profile.name[0]}
+              <div className="w-14 h-14 rounded-2xl bg-[#9A37D8] text-white font-black text-xl flex items-center justify-center shadow-md shadow-purple-500/20">
+                {avatarLetter}
               </div>
-              <div>
-                <h2 className="text-sm font-black text-slate-900">
-                  {profile.name}
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-black text-slate-900 truncate">
+                  {displayName}
                 </h2>
                 <span className="text-[11px] text-white bg-[#9A37D8] font-bold px-2 py-0.5 rounded-full inline-block mt-0.5">
                   Verified Salon Member
@@ -127,58 +256,51 @@ export default function AccountPage() {
             <nav className="space-y-1 text-xs">
               <Link
                 href="/account"
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#9A37D8] text-white font-bold border border-white"
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#9A37D8] text-white font-bold border border-white shadow-xs"
               >
-                <User className="w-4 h-4 text-white" /> My Profile & Salon
-                Details
+                <User className="w-4 h-4 text-white" /> My Profile & Salon Details
               </Link>
               <Link
                 href="/account/orders"
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-700 hover:bg-slate-50 font-semibold"
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-700 hover:bg-slate-50 font-semibold transition"
               >
-                <Package className="w-4 h-4 text-slate-400" /> Orders &
-                Shipments
+                <Package className="w-4 h-4 text-slate-400" /> Orders & Shipments
               </Link>
               <Link
                 href="/wishlist"
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-700 hover:bg-slate-50 font-semibold"
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-700 hover:bg-slate-50 font-semibold transition"
               >
                 <Heart className="w-4 h-4 text-slate-400" /> Saved Wishlist
               </Link>
-              {/* <button
-                onClick={openB2BModal}
-                className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-amber-800 hover:bg-amber-50 font-semibold"
-              >
-                <Building2 className="w-4 h-4 text-amber-600" /> Salon Bulk Wholesale Account
-              </button>*/}
             </nav>
           </div>
 
           {/* Right Form (8 cols) */}
           <div className="md:col-span-8 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
             <div>
-              <h1 className="text-xl font-black text-slate-900">
+              <h1 className="text-xl font-black text-slate-900 tracking-tight">
                 Salon Profile & Billing Address
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Saved details will be prefilled automatically during your next
-                checkout.
+                Saved details will be prefilled automatically during your next checkout.
               </p>
             </div>
 
             <form onSubmit={handleSave} className="space-y-4 text-xs">
+              {/* Row 1: Full Name & Phone Number */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Full Name
+                    Full Name <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
+                    required
                     value={profile.name}
                     onChange={(e) =>
                       setProfile({ ...profile, name: e.target.value })
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
                   />
                 </div>
                 <div>
@@ -189,8 +311,6 @@ export default function AccountPage() {
                     type="tel"
                     inputMode="numeric"
                     maxLength={10}
-                    pattern="[0-9]{10}"
-                    required
                     value={profile.phone}
                     onChange={(e) =>
                       setProfile({
@@ -198,17 +318,17 @@ export default function AccountPage() {
                         phone: e.target.value.replace(/\D/g, "").slice(0, 10),
                       })
                     }
-                    title="Enter exactly 10 digits."
-                    placeholder="Enter 10-digit mobile number"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium"
+                    placeholder="10-digit mobile number"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
                   />
                 </div>
               </div>
 
+              {/* Row 2: Email Address & Salon / Business Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Email Address
+                    Email Address <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="email"
@@ -217,9 +337,8 @@ export default function AccountPage() {
                     onChange={(e) =>
                       setProfile({ ...profile, email: e.target.value })
                     }
-                    title="Enter a valid email address."
                     placeholder="example@gmail.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
                   />
                 </div>
                 <div>
@@ -232,70 +351,119 @@ export default function AccountPage() {
                     onChange={(e) =>
                       setProfile({ ...profile, salonName: e.target.value })
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium"
+                    placeholder="e.g. Aura Hair Studio (optional for retail)"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
                   />
                 </div>
               </div>
 
-              {/*<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">GSTIN (For 18% Tax Credit)</label>
-                  <input
-                    type="text"
-                    value={profile.gstin}
-                    onChange={(e) => setProfile({ ...profile, gstin: e.target.value.toUpperCase() })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Delivery Pincode</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={profile.pincode}
-                    onChange={(e) => setProfile({ ...profile, pincode: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-amber-900"
-                  />
-                </div>
-              </div>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                pattern="[0-9]{6}"
-                required
-                value={profile.pincode}
-                onChange={(e) =>
-                  setProfile({
-                    ...profile,
-                    pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
-                  })
-                }
-                title="Enter exactly 6 digits."
-                placeholder="Enter 6-digit pincode"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-amber-900"
-              />*/}
-
+              {/* Row 3: Street Address */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
-                  Street Address
+                  Street Address <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
+                  required
                   value={profile.address}
                   onChange={(e) =>
                     setProfile({ ...profile, address: e.target.value })
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium"
+                  placeholder="Shop / House No., Building Name, Street, Locality"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
                 />
               </div>
 
+              {/* Row 4: Delivery Pincode, City & State (Restored & Live API enabled) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-slate-700">
+                      Delivery Pincode <span className="text-rose-500">*</span>
+                    </label>
+                    {isLookingUpPin && (
+                      <Loader2 className="w-3 h-3 text-[#795BCB] animate-spin" />
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={profile.pincode}
+                    onChange={(e) => handlePincodeChange(e.target.value)}
+                    placeholder="6-digit PIN"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-purple-900 focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    City <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={profile.city}
+                    onChange={(e) =>
+                      setProfile({ ...profile, city: e.target.value })
+                    }
+                    placeholder="City"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    State <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={profile.state}
+                    onChange={(e) =>
+                      setProfile({ ...profile, state: e.target.value })
+                    }
+                    placeholder="State"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
+                  />
+                </div>
+              </div>
+
+              {/* Row 5: GSTIN (Optional) */}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  GSTIN <span className="text-slate-400 font-normal">(Optional, for 18% business tax input credit)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={15}
+                  value={profile.gstin}
+                  onChange={(e) =>
+                    setProfile({ ...profile, gstin: e.target.value.toUpperCase() })
+                  }
+                  placeholder="27AAAAA0000A1Z5"
+                  className="w-full sm:w-1/2 px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold uppercase focus:outline-none focus:ring-2 focus:ring-[#795BCB]/25 focus:border-[#795BCB] transition"
+                />
+              </div>
+
+              {/* Submit Button */}
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="px-6 py-3 bg-slate-900 hover:bg-black text-white font-bold rounded-xl transition flex items-center gap-2 shadow-xs"
+                  disabled={isSaving}
+                  className="px-6 py-3 bg-slate-900 hover:bg-black text-white font-bold rounded-xl transition flex items-center gap-2 shadow-sm hover:shadow-md cursor-pointer disabled:opacity-70"
                 >
-                  <Save className="w-4 h-4" /> Save Profile Details
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Saving details...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" /> Save Profile Details
+                    </>
+                  )}
                 </button>
               </div>
             </form>

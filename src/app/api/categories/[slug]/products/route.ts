@@ -12,7 +12,7 @@ export async function GET(
     const brand = searchParams.get("brand") || undefined;
     const search = searchParams.get("q") || undefined;
     const sortBy = (searchParams.get("sort") as any) || "featured";
-    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 100;
+    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 1000;
     const page = searchParams.get("page") ? Number(searchParams.get("page")) : 1;
 
     const data = await getProducts({

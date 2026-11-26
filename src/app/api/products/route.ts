@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     const isDeal = searchParams.get("isDeal") === "true";
     const isHero = searchParams.get("isHero") === "true";
     const page = searchParams.get("page") ? Number(searchParams.get("page")) : 1;
-    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 24;
+    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : (search ? 1000 : 24);
 
     const data = await getProducts({
       category,

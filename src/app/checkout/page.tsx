@@ -327,6 +327,27 @@ export default function CheckoutPage() {
       case "pincode":
         // Only digits allowed, max 6
         sanitizedValue = rawValue.replace(/\D/g, "").slice(0, 6);
+        if (sanitizedValue.length === 6) {
+          fetch(`/api/location/pincode?pin=${sanitizedValue}`)
+            .then((res) => res.json())
+            .then((data) => {
+              if (data?.success && data?.data) {
+                const autoCity = data.data.city || data.data.district;
+                const autoState = data.data.state;
+                setFormData((prev) => ({
+                  ...prev,
+                  city: prev.city || autoCity || "",
+                  state: prev.state || autoState || "",
+                }));
+                setFieldErrors((prev) => ({
+                  ...prev,
+                  city: "",
+                  state: "",
+                }));
+              }
+            })
+            .catch(() => {});
+        }
         break;
 
       case "salonName":

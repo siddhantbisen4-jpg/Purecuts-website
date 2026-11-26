@@ -28,12 +28,14 @@ export function LocationModal({ isOpen, onClose }: LocationModalProps) {
 
   const [inputPin, setInputPin] = useState(pincode);
   const [error, setError] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
   const [viewMode, setViewMode] = useState<"options" | "map">("options");
 
   useEffect(() => {
     if (isOpen) {
       setInputPin(pincode);
       setError("");
+      setIsVerifying(false);
       setViewMode("options");
     }
   }, [isOpen, pincode]);
@@ -63,8 +65,8 @@ export function LocationModal({ isOpen, onClose }: LocationModalProps) {
     onClose();
   };
 
-  // Handle manual pincode submission
-  const handleSubmit = (event: React.FormEvent) => {
+  // Handle manual pincode submission with Google Geocoding & India Post API lookup
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
 
     const cleanedPin = inputPin.replace(/\D/g, "").slice(0, 6);
@@ -75,22 +77,45 @@ export function LocationModal({ isOpen, onClose }: LocationModalProps) {
       return;
     }
 
-    // Check pincode directly against pincodes.json
-    const location = pincodes[cleanedPin as keyof typeof pincodes];
-
-    if (!location) {
-      setError("Pincode not found. Please enter a valid pincode.");
-      return;
-    }
-
-    // Pincode is valid
     setError("");
+    setIsVerifying(true);
 
-    const cityName = location.district || "Pune";
-    setPincode(cleanedPin, cityName);
-    showToast(`✓ Delivering to ${cityName} (${cleanedPin})`);
+    try {
+      // 1. Instant check against static local pincodes
+      const localLocation = pincodes[cleanedPin as keyof typeof pincodes];
+      if (localLocation?.district) {
+        const cityName = localLocation.district;
+        setPincode(cleanedPin, cityName);
+        showToast(`✓ Delivering to ${cityName} (${cleanedPin})`);
+        onClose();
+        return;
+      }
 
-    onClose();
+      // 2. Live API lookup (Google Geocoding / India Post)
+      const res = await fetch(`/api/location/pincode?pin=${cleanedPin}`);
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data?.success && data?.data) {
+        const cityName = data.data.city || data.data.district || "Pune";
+        const areaName = data.data.area || cityName;
+        setPincode(cleanedPin, cityName);
+        showToast(`✓ Delivering to ${areaName} (${cleanedPin})`);
+        onClose();
+        return;
+      }
+
+      // 3. Fallback for valid 6-digit Indian PIN
+      setPincode(cleanedPin, "India");
+      showToast(`✓ Delivering to pincode ${cleanedPin}`);
+      onClose();
+    } catch {
+      // Graceful fallback: accept 6-digit pin
+      setPincode(cleanedPin, "Delivery Location");
+      showToast(`✓ Delivering to pincode ${cleanedPin}`);
+      onClose();
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   return (
@@ -207,9 +232,17 @@ export function LocationModal({ isOpen, onClose }: LocationModalProps) {
 
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-[#795BCB] hover:bg-[#6246B0] text-white font-extrabold rounded-xl transition shadow-xs hover:shadow-md cursor-pointer shrink-0"
+                  disabled={isVerifying}
+                  className="px-5 py-2.5 bg-[#795BCB] hover:bg-[#6246B0] text-white font-extrabold rounded-xl transition shadow-xs hover:shadow-md cursor-pointer shrink-0 disabled:opacity-70 flex items-center gap-2"
                 >
-                  Continue
+                  {isVerifying ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Checking...
+                    </>
+                  ) : (
+                    "Continue"
+                  )}
                 </button>
               </div>
 
@@ -235,4 +268,5 @@ export function LocationModal({ isOpen, onClose }: LocationModalProps) {
     </div>
   );
 }
+
 export default LocationModal;

@@ -38,7 +38,7 @@ export default function AdminDashboardPage() {
   const [selectedCategory, setSelectedCategory] = useState("all");
 
   useEffect(() => {
-    fetch("/api/products?limit=100")
+    fetch("/api/products?limit=1000")
       .then((res) => res.json())
       .then((data) => {
         if (data && Array.isArray(data.products)) {

@@ -28,7 +28,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
       brand: sParams.brand,
       sortBy: (sParams.sort as any) || "featured",
       isDeal: sParams.deal === "true",
-      limit: 100,
+      limit: 1000,
     }),
     getCategories(),
   ]);

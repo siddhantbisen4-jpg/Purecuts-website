@@ -938,17 +938,6 @@ export function Header() {
                         Wishlist ({wishlistCount})
                       </Link>
 
-                      {/* Unified Admin Portal Link */}
-                      <div className="pt-1.5 mt-1.5 border-t border-slate-100">
-                        <Link
-                          href="/admin"
-                          onClick={() => setIsAccountOpen(false)}
-                          className="flex items-center gap-2 px-3 py-2 text-xs font-bold text-slate-900 bg-slate-50 hover:bg-purple-50 hover:text-[#795BCB] rounded-lg transition border border-slate-200/60"
-                        >
-                          <Building2 className="w-4 h-4 text-[#795BCB]" />
-                          <span>Management Portal (Web & App)</span>
-                        </Link>
-                      </div>
 
                       {profile && (
                         <div className="pt-1 mt-1 border-t border-slate-100">

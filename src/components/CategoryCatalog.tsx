@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { Product, Category } from "@/lib/types";
+import { scoreAndFilterProducts } from "@/lib/search";
 import { ProductCard } from "./ProductCard";
 
 import {
@@ -519,12 +520,31 @@ export function CategoryCatalog({
   ======================================================= */
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [isFetchingBackend, setIsFetchingBackend] = useState<boolean>(false);
+  const hasMountedRef = useRef<boolean>(false);
 
   useEffect(() => {
     setProducts(initialProducts);
   }, [initialProducts]);
 
+  // Sync searchQuery when URL query or initialSearch changes
+  const urlSearch = searchParams.get("q");
   useEffect(() => {
+    if (urlSearch !== null && urlSearch !== undefined) {
+      setSearchQuery(urlSearch);
+    } else if (initialSearch) {
+      setSearchQuery(initialSearch);
+    }
+  }, [urlSearch, initialSearch]);
+
+  useEffect(() => {
+    // If SSR already provided initialProducts on first mount, do not wipe them out!
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      if (initialProducts && initialProducts.length > 0) {
+        return;
+      }
+    }
+
     let isCancelled = false;
     const fetchCategoryProducts = async () => {
       setIsFetchingBackend(true);
@@ -538,7 +558,8 @@ export function CategoryCatalog({
             ? `subcategory=${encodeURIComponent(selectedSubcategory)}`
             : "";
         const queryStr = [catParam, subParam].filter(Boolean).join("&");
-        const url = `/api/products${queryStr ? `?${queryStr}&limit=100` : "?limit=100"}`;
+        // Load all catalog products (limit=1000) so client search & filtering has access to the full inventory
+        const url = `/api/products${queryStr ? `?${queryStr}&limit=1000` : "?limit=1000"}`;
 
         const res = await fetch(url);
         if (res.ok) {
@@ -788,7 +809,7 @@ export function CategoryCatalog({
   ======================================================= */
 
   const filteredProducts = useMemo(() => {
-    return products
+    let filtered = products
       .filter((product) => {
         /* Category */
 
@@ -865,22 +886,6 @@ export function CategoryCatalog({
           return false;
         }
 
-        /* Search */
-
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase().trim();
-
-          const matches =
-            product.name.toLowerCase().includes(q) ||
-            product.brand.toLowerCase().includes(q) ||
-            product.category.toLowerCase().includes(q) ||
-            Boolean(product.description?.toLowerCase().includes(q));
-
-          if (!matches) {
-            return false;
-          }
-        }
-
         /* Price */
 
         if (product.price > priceRange) {
@@ -900,8 +905,16 @@ export function CategoryCatalog({
         }
 
         return true;
-      })
-      .sort((a, b) => {
+      });
+
+    /* Search: Intelligent Spaceless & Typo-Tolerant Fuzzy Search */
+    if (searchQuery.trim()) {
+      filtered = scoreAndFilterProducts(filtered, searchQuery);
+    }
+
+    /* Sort */
+    if (selectedSort !== "featured") {
+      filtered.sort((a, b) => {
         if (selectedSort === "price-asc") {
           return a.price - b.price;
         }
@@ -922,6 +935,9 @@ export function CategoryCatalog({
 
         return 0;
       });
+    }
+
+    return filtered;
   }, [
     products,
     currentCategorySlug,

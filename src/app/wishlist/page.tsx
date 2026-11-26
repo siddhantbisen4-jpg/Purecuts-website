@@ -16,7 +16,7 @@ export default function WishlistPage() {
     let isMounted = true;
     async function loadProducts() {
       try {
-        const res = await fetch("/api/products?limit=100");
+        const res = await fetch("/api/products?limit=1000");
         if (res.ok) {
           const data = await res.json();
           if (isMounted && Array.isArray(data.products)) {

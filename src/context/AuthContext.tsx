@@ -1,7 +1,15 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import { User, onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword } from "firebase/auth";
+import {
+  User,
+  onAuthStateChanged,
+  signOut,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithPopup,
+} from "firebase/auth";
 import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { auth, db, isFirebaseConfigured } from "@/lib/firebase";
 import { UserProfile } from "@/lib/types";
@@ -12,6 +20,7 @@ interface AuthContextType {
   isLoading: boolean;
   isSalonOwner: boolean;
   salonRegion: "pune" | "outside-pune";
+  loginWithGoogle: () => Promise<{ success: boolean; user?: UserProfile; error?: string }>;
   loginWithEmail: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   registerWithEmail: (email: string, pass: string, profileData: Partial<UserProfile>) => Promise<{ success: boolean; error?: string }>;
   saveSalonProfile: (profileData: Partial<UserProfile>) => Promise<{ success: boolean; error?: string }>;
@@ -97,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem("purecuts_user");
       }
       window.dispatchEvent(new Event("purecuts-auth-change"));
+      window.dispatchEvent(new CustomEvent("purecuts-auth-changed"));
     } catch {}
   };
 
@@ -117,9 +127,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const data = userSnap.data() as UserProfile;
             updateProfileLocally(data);
           } else {
-            // New user without firestore doc yet
             const basicProfile: UserProfile = {
               uid: user.uid,
+              name: user.displayName || "Valued Customer",
               email: user.email || undefined,
               phone: user.phoneNumber || undefined,
               accountType: "local_customer",
@@ -130,9 +140,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.error("Error fetching Firestore user profile:", err);
         }
       } else if (!user) {
-        // If logged out from Firebase
         if (isFirebaseConfigured) {
-          updateProfileLocally(null);
+          // If explicitly signed out in Firebase
         }
       }
       setIsLoading(false);
@@ -140,6 +149,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => unsubscribe();
   }, []);
+
+  // 1-Click Login with Google
+  const loginWithGoogle = async () => {
+    if (!auth || !isFirebaseConfigured) {
+      return { success: false, error: "Firebase Authentication is not configured." };
+    }
+    try {
+      setIsLoading(true);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      const cred = await signInWithPopup(auth, provider);
+      const user = cred.user;
+
+      let userProfile: UserProfile;
+
+      if (db) {
+        const userRef = doc(db, "users", user.uid);
+        const userSnap = await getDoc(userRef);
+
+        if (userSnap.exists()) {
+          userProfile = userSnap.data() as UserProfile;
+        } else {
+          let savedPin = "411001";
+          try {
+            savedPin = localStorage.getItem("purecuts_pincode") || "411001";
+          } catch {}
+
+          const isPune = savedPin.startsWith("411") || savedPin.startsWith("412");
+
+          userProfile = {
+            uid: user.uid,
+            email: user.email || undefined,
+            name: user.displayName || "Valued Customer",
+            phone: user.phoneNumber || undefined,
+            accountType: "local_customer",
+            createdAt: new Date().toISOString(),
+            salonDetails: {
+              pincode: savedPin,
+              city: isPune ? "Pune" : "Maharashtra",
+              state: "Maharashtra",
+              region: isPune ? "pune" : "outside-pune",
+              isVerified: true,
+            },
+          };
+
+          await setDoc(userRef, userProfile);
+        }
+      } else {
+        userProfile = {
+          uid: user.uid,
+          email: user.email || undefined,
+          name: user.displayName || "Valued Customer",
+          accountType: "local_customer",
+        };
+      }
+
+      updateProfileLocally(userProfile);
+      return { success: true, user: userProfile };
+    } catch (err: any) {
+      if (err.code === "auth/popup-closed-by-user") {
+        return { success: false, error: "Sign in cancelled." };
+      }
+      return { success: false, error: err.message || "Failed to sign in with Google." };
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   // Login with Email
   const loginWithEmail = async (email: string, pass: string) => {
@@ -238,6 +314,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         isSalonOwner,
         salonRegion,
+        loginWithGoogle,
         loginWithEmail,
         registerWithEmail,
         saveSalonProfile,
